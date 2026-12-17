@@ -1,25 +1,10 @@
-import json
-import os
+import pandas as pd
 import streamlit as st
-
-FILE = "expenses.json"
-
-
-def load_expenses():
-    if os.path.exists(FILE):
-        with open(FILE, "r") as f:
-            return json.load(f)
-    return []
-
-
-def save_expenses(expenses):
-    with open(FILE, "w") as f:
-        json.dump(expenses, f)
-
 
 st.title("Expense Tracker")
 
-expenses = load_expenses()
+if "expenses" not in st.session_state:
+    st.session_state.expenses = []
 
 st.subheader("Add expense")
 name = st.text_input("Expense name")
@@ -29,15 +14,16 @@ if st.button("Add"):
     if name.strip() == "" or amount <= 0:
         st.error("Please enter a name and an amount greater than 0.")
     else:
-        expenses.append({"name": name.strip(), "amount": amount})
-        save_expenses(expenses)
+        st.session_state.expenses.append({"name": name.strip(), "amount": amount})
         st.success("Expense added!")
-        st.rerun()
 
 st.subheader("Your expenses")
+expenses = st.session_state.expenses
 if expenses:
     st.table(expenses)
     total = sum(item["amount"] for item in expenses)
     st.write(f"**Total: Rs. {total}**")
+    df = pd.DataFrame(expenses)
+    st.download_button("Download CSV", df.to_csv(index=False), "expenses.csv")
 else:
     st.info("No expenses yet.")
