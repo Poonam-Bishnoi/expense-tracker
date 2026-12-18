@@ -14,22 +14,35 @@ CATEGORIES = ["Food", "Travel", "Shopping", "Bills", "Study", "Other"]
 st.set_page_config(page_title="Expense Tracker", page_icon="💰", layout="wide")
 
 
-def get_conn():
-    return sqlite3.connect(DB)
+from contextlib import contextmanager
+
+import psycopg2
 
 
+@contextmanager
+def db():
+    conn = psycopg2.connect(st.secrets["DB_URL"])
+    try:
+        with conn:
+            with conn.cursor() as cur:
+                yield cur
+    finally:
+        conn.close()
+
+
+@st.cache_resource
 def init_db():
-    with get_conn() as c:
-        c.execute(
+    with db() as cur:
+        cur.execute(
             "CREATE TABLE IF NOT EXISTS users "
             "(username TEXT PRIMARY KEY, salt TEXT, pwd_hash TEXT)"
         )
-        c.execute(
+        cur.execute(
             "CREATE TABLE IF NOT EXISTS expenses "
-            "(id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT, "
-            "name TEXT, category TEXT, amount REAL, exp_date TEXT)"
+            "(id SERIAL PRIMARY KEY, username TEXT, name TEXT, "
+            "category TEXT, amount DOUBLE PRECISION, exp_date TEXT)"
         )
-        c.execute(
+        cur.execute(
             "CREATE TABLE IF NOT EXISTS recovery "
             "(username TEXT PRIMARY KEY, salt TEXT, code_hash TEXT)"
         )
@@ -49,16 +62,16 @@ def signup(username, pwd):
     code = secrets.token_hex(5).upper()
     rsalt = os.urandom(16).hex()
     try:
-        with get_conn() as c:
-            c.execute(
-                "INSERT INTO users VALUES (?, ?, ?)", (u, salt, hash_pwd(pwd, salt))
+        with db() as cur:
+            cur.execute(
+                "INSERT INTO users VALUES (%s, %s, %s)", (u, salt, hash_pwd(pwd, salt))
             )
-            c.execute(
-                "INSERT INTO recovery VALUES (?, ?, ?)",
+            cur.execute(
+                "INSERT INTO recovery VALUES (%s, %s, %s)",
                 (u, rsalt, hash_pwd(code, rsalt)),
             )
         return True, "Account created! Now go to the Login tab.", code
-    except sqlite3.IntegrityError:
+    except psycopg2.IntegrityError:
         return False, "This username is already taken.", None
 
 
@@ -66,15 +79,16 @@ def reset_password(username, code, new_pwd):
     u = username.strip().lower()
     if len(new_pwd) < 6:
         return False, "New password must be at least 6 characters."
-    with get_conn() as c:
-        row = c.execute(
-            "SELECT salt, code_hash FROM recovery WHERE username = ?", (u,)
-        ).fetchone()
+    with db() as cur:
+        cur.execute(
+            "SELECT salt, code_hash FROM recovery WHERE username = %s", (u,)
+        )
+        row = cur.fetchone()
         if not row or hash_pwd(code.strip().upper(), row[0]) != row[1]:
             return False, "Wrong username or recovery code."
         salt = os.urandom(16).hex()
-        c.execute(
-            "UPDATE users SET salt = ?, pwd_hash = ? WHERE username = ?",
+        cur.execute(
+            "UPDATE users SET salt = %s, pwd_hash = %s WHERE username = %s",
             (salt, hash_pwd(new_pwd, salt), u),
         )
     return True, "Password changed! Now go to the Login tab."
@@ -82,46 +96,46 @@ def reset_password(username, code, new_pwd):
 
 def login(username, pwd):
     u = username.strip().lower()
-    with get_conn() as c:
-        row = c.execute(
-            "SELECT salt, pwd_hash FROM users WHERE username = ?", (u,)
-        ).fetchone()
+    with db() as cur:
+        cur.execute("SELECT salt, pwd_hash FROM users WHERE username = %s", (u,))
+        row = cur.fetchone()
     return bool(row) and hash_pwd(pwd, row[0]) == row[1]
 
 
 def add_expense(user, name, category, amount, d):
-    with get_conn() as c:
-        c.execute(
+    with db() as cur:
+        cur.execute(
             "INSERT INTO expenses (username, name, category, amount, exp_date) "
-            "VALUES (?, ?, ?, ?, ?)",
+            "VALUES (%s, %s, %s, %s, %s)",
             (user, name, category, amount, d.isoformat()),
         )
 
 
 def load_expenses(user):
-    with get_conn() as c:
-        df = pd.read_sql_query(
-            "SELECT id, exp_date AS date, name, category, amount FROM expenses "
-            "WHERE username = ? ORDER BY exp_date DESC, id DESC",
-            c,
-            params=(user,),
+    with db() as cur:
+        cur.execute(
+            "SELECT id, exp_date, name, category, amount FROM expenses "
+            "WHERE username = %s ORDER BY exp_date DESC, id DESC",
+            (user,),
         )
+        rows = cur.fetchall()
+    df = pd.DataFrame(rows, columns=["id", "date", "name", "category", "amount"])
     df["date"] = pd.to_datetime(df["date"]).dt.date
     return df
 
 
 def save_changes(user, edited):
-    with get_conn() as c:
+    with db() as cur:
         for _, r in edited.iterrows():
             if r["delete"]:
-                c.execute(
-                    "DELETE FROM expenses WHERE id = ? AND username = ?",
+                cur.execute(
+                    "DELETE FROM expenses WHERE id = %s AND username = %s",
                     (int(r["id"]), user),
                 )
             else:
-                c.execute(
-                    "UPDATE expenses SET exp_date = ?, name = ?, category = ?, "
-                    "amount = ? WHERE id = ? AND username = ?",
+                cur.execute(
+                    "UPDATE expenses SET exp_date = %s, name = %s, category = %s, "
+                    "amount = %s WHERE id = %s AND username = %s",
                     (
                         str(r["date"]),
                         str(r["name"]),
@@ -130,7 +144,7 @@ def save_changes(user, edited):
                         int(r["id"]),
                         user,
                     ),
-                )
+                )   
 
 
 init_db()
