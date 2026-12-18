@@ -18,16 +18,19 @@ Live demo: https://expense-tracker-epy7kriakamarfpm5rn9u5.streamlit.app/
 
 Web app:
 1. Install the requirements: `pip install -r requirements.txt`
-2. Start the app: `streamlit run app.py`
+2. Create a `.streamlit/secrets.toml` file with your own database connection string: `DB_URL = "your-postgres-connection-string"`
+3. Start the app: `streamlit run app.py`
 
 Command-line version: `python main.py`
 
 ## Tech
-Python, Streamlit, SQLite, pandas, openpyxl
+Python, Streamlit, Supabase (PostgreSQL), psycopg2, pandas, openpyxl
 
-## Note
-This is a demo project. The app runs on Streamlit Community Cloud, where stored data may be reset when the app restarts. Use the Excel or CSV export to keep a copy of your data.
+## Data storage
+User accounts and expenses are stored permanently in a Supabase (PostgreSQL) database, so data stays safe across app restarts and redeploys. The database connection string is kept in Streamlit secrets and is not part of this repository.
 
 ## Next steps
-- Permanent online database
 - Email-based password reset
+- Monthly budget alerts
+- Search and filter expenses
+- Category pie chart
