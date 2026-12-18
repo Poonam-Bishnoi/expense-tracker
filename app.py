@@ -1,5 +1,6 @@
 import hashlib
 import io
+import secrets
 import os
 import sqlite3
 from datetime import date
@@ -28,6 +29,10 @@ def init_db():
             "(id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT, "
             "name TEXT, category TEXT, amount REAL, exp_date TEXT)"
         )
+        c.execute(
+            "CREATE TABLE IF NOT EXISTS recovery "
+            "(username TEXT PRIMARY KEY, salt TEXT, code_hash TEXT)"
+        )
 
 
 def hash_pwd(pwd, salt):
@@ -39,16 +44,40 @@ def hash_pwd(pwd, salt):
 def signup(username, pwd):
     u = username.strip().lower()
     if len(u) < 3 or len(pwd) < 6:
-        return False, "Username min 3 characters, password min 6 characters."
+        return False, "Username min 3 characters, password min 6 characters.", None
     salt = os.urandom(16).hex()
+    code = secrets.token_hex(5).upper()
+    rsalt = os.urandom(16).hex()
     try:
         with get_conn() as c:
             c.execute(
                 "INSERT INTO users VALUES (?, ?, ?)", (u, salt, hash_pwd(pwd, salt))
             )
-        return True, "Account created! Now go to the Login tab."
+            c.execute(
+                "INSERT INTO recovery VALUES (?, ?, ?)",
+                (u, rsalt, hash_pwd(code, rsalt)),
+            )
+        return True, "Account created! Now go to the Login tab.", code
     except sqlite3.IntegrityError:
-        return False, "This username is already taken."
+        return False, "This username is already taken.", None
+
+
+def reset_password(username, code, new_pwd):
+    u = username.strip().lower()
+    if len(new_pwd) < 6:
+        return False, "New password must be at least 6 characters."
+    with get_conn() as c:
+        row = c.execute(
+            "SELECT salt, code_hash FROM recovery WHERE username = ?", (u,)
+        ).fetchone()
+        if not row or hash_pwd(code.strip().upper(), row[0]) != row[1]:
+            return False, "Wrong username or recovery code."
+        salt = os.urandom(16).hex()
+        c.execute(
+            "UPDATE users SET salt = ?, pwd_hash = ? WHERE username = ?",
+            (salt, hash_pwd(new_pwd, salt), u),
+        )
+    return True, "Password changed! Now go to the Login tab."
 
 
 def login(username, pwd):
@@ -112,7 +141,7 @@ if "user" not in st.session_state:
 if st.session_state.user is None:
     st.title("💰 Expense Tracker")
     st.write("Login or create an account to track your own expenses.")
-    tab_login, tab_signup = st.tabs(["Login", "Sign up"])
+    tab_login, tab_signup, tab_reset = st.tabs(["Login", "Sign up", "Forgot password"])
 
     with tab_login:
         with st.form("login_form"):
@@ -130,9 +159,24 @@ if st.session_state.user is None:
             su = st.text_input("Choose a username")
             sp = st.text_input("Choose a password", type="password")
             if st.form_submit_button("Create account"):
-                ok, msg = signup(su, sp)
+                ok, msg, code = signup(su, sp)
+                if ok:
+                    st.success(msg)
+                    st.warning("Save this recovery code now. It will not be shown again.")
+                    st.code(code)
+                else:
+                    st.error(msg)
+
+    with tab_reset:
+        with st.form("reset_form"):
+            ru = st.text_input("Username")
+            rc = st.text_input("Recovery code")
+            rp = st.text_input("New password", type="password")
+            if st.form_submit_button("Reset password"):
+                ok, msg = reset_password(ru, rc, rp)
                 st.success(msg) if ok else st.error(msg)
     st.stop()
+    
 
 user = st.session_state.user
 st.sidebar.write(f"Logged in as **{user}**")
