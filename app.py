@@ -47,6 +47,12 @@ def init_db():
                 username TEXT PRIMARY KEY, monthly_budget DOUBLE PRECISION
             )
         """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS category_budgets (
+                username TEXT, category TEXT, budget DOUBLE PRECISION,
+                PRIMARY KEY (username, category)
+            )
+        """)
 
 def hash_pwd(pwd, salt):
     return hashlib.pbkdf2_hmac(
@@ -69,7 +75,9 @@ def signup(username, pwd, sec_ans):
                 (u, salt, hash_pwd(pwd, salt))
             )
             cur.execute(
-                "INSERT INTO recovery VALUES (%s, %s, %s) ON CONFLICT (username) DO UPDATE SET salt = EXCLUDED.salt, code_hash = EXCLUDED.code_hash",
+                """INSERT INTO recovery VALUES (%s, %s, %s)
+                   ON CONFLICT (username) DO UPDATE
+                   SET salt = EXCLUDED.salt, code_hash = EXCLUDED.code_hash""",
                 (u, rsalt, hash_pwd(ans, rsalt))
             )
         return True, "Account created successfully! Please sign in."
@@ -132,7 +140,8 @@ def save_changes(user, edited):
                 cur.execute(
                     """UPDATE expenses SET exp_date = %s, name = %s, category = %s,
                               amount = %s WHERE id = %s AND username = %s""",
-                    (str(r["date"]), str(r["name"]), str(r["category"]), float(r["amount"]), int(r["id"]), user)
+                    (str(r["date"]), str(r["name"]), str(r["category"]),
+                     float(r["amount"]), int(r["id"]), user)
                 )
 
 def get_budget(user):
@@ -145,8 +154,28 @@ def set_budget(user, budget_val):
     with db() as cur:
         cur.execute(
             """INSERT INTO budgets (username, monthly_budget) VALUES (%s, %s)
-               ON CONFLICT (username) DO UPDATE SET monthly_budget = EXCLUDED.monthly_budget""",
+               ON CONFLICT (username)
+               DO UPDATE SET monthly_budget = EXCLUDED.monthly_budget""",
             (user, float(budget_val))
+        )
+
+def get_cat_budgets(user):
+    with db() as cur:
+        cur.execute(
+            "SELECT category, budget FROM category_budgets WHERE username = %s",
+            (user,)
+        )
+        rows = cur.fetchall()
+    return {r[0]: float(r[1]) for r in rows if r[1] is not None}
+
+def set_cat_budget(user, category, val):
+    with db() as cur:
+        cur.execute(
+            """INSERT INTO category_budgets (username, category, budget)
+               VALUES (%s, %s, %s)
+               ON CONFLICT (username, category)
+               DO UPDATE SET budget = EXCLUDED.budget""",
+            (user, category, float(val))
         )
 
 init_db()
@@ -186,13 +215,6 @@ div.stButton > button[kind="primary"]:hover, div.stFormSubmitButton > button:hov
 }
 div[data-baseweb="input"] {
     border-radius: 10px !important;
-}
-.insight-box {
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 12px;
-    padding: 1rem 1.2rem;
-    margin-bottom: 1.2rem;
 }
 </style>
 """, unsafe_allow_html=True)
@@ -259,7 +281,7 @@ if st.session_state.user is None:
                 st.session_state.auth_page = "login"
                 st.rerun()
 
-        # 3. FORGOT PASSWORD (Using Security Answer)
+        # 3. FORGOT PASSWORD
         elif st.session_state.auth_page == "reset":
             st.markdown("""
                 <div class="auth-title">Reset password</div>
@@ -284,12 +306,12 @@ if st.session_state.user is None:
 
     st.stop()
 
-# --- Main App Dashboard (Logged in) ---
+# --- Main App (Logged in) ---
 user = st.session_state.user
 
 st.sidebar.write(f"Logged in as **{user}**")
 
-# Monthly Budget Input in Sidebar
+# Monthly Budget
 current_budget = get_budget(user)
 with st.sidebar.expander("🎯 Monthly Budget Settings", expanded=(current_budget == 0.0)):
     new_budget_val = st.number_input(
@@ -302,6 +324,23 @@ with st.sidebar.expander("🎯 Monthly Budget Settings", expanded=(current_budge
     if st.button("Save Budget"):
         set_budget(user, new_budget_val)
         st.success("Budget updated!")
+        st.rerun()
+
+# Category Budgets
+with st.sidebar.expander("🗂️ Category Budgets"):
+    cb_cur = get_cat_budgets(user)
+    cb_cat = st.selectbox("Category", CATEGORIES, key="cb_cat")
+    cb_val = st.number_input(
+        "Limit (Rs.)",
+        min_value=0.0,
+        value=float(cb_cur.get(cb_cat, 0.0)),
+        step=500.0,
+        key=f"cb_val_{cb_cat}",
+        help="Set 0 to disable this category limit.",
+    )
+    if st.button("Save Category Budget"):
+        set_cat_budget(user, cb_cat, cb_val)
+        st.success("Saved!")
         st.rerun()
 
 if st.sidebar.button("Logout"):
@@ -335,20 +374,20 @@ with tab_dash:
         dates = pd.to_datetime(df["date"])
         today = date.today()
 
-        # Current month expenses
         this_month_df = df[(dates.dt.month == today.month) & (dates.dt.year == today.year)]
-        this_month_spent = this_month_df['amount'].sum()
+        this_month_spent = this_month_df["amount"].sum()
 
-        # Previous month calculation
         first_day_current = date(today.year, today.month, 1)
         last_day_prev = first_day_current - timedelta(days=1)
-        prev_month_df = df[(dates.dt.month == last_day_prev.month) & (dates.dt.year == last_day_prev.year)]
-        prev_month_spent = prev_month_df['amount'].sum()
+        prev_month_df = df[
+            (dates.dt.month == last_day_prev.month) & (dates.dt.year == last_day_prev.year)
+        ]
+        prev_month_spent = prev_month_df["amount"].sum()
 
-        # Difference delta
         diff = this_month_spent - prev_month_spent
         if prev_month_spent > 0:
-            delta_str = f"{diff:+,.2f} ({(diff/prev_month_spent)*100:+.1f}% vs last mo)"
+            pct_change = (diff / prev_month_spent) * 100
+            delta_str = f"{diff:+,.2f} ({pct_change:+.1f}% vs last mo)"
         else:
             delta_str = None
 
@@ -358,29 +397,41 @@ with tab_dash:
             "This Month",
             f"Rs. {this_month_spent:,.2f}",
             delta=delta_str,
-            delta_color="inverse"
+            delta_color="inverse",
         )
         m3.metric("Last Month", f"Rs. {prev_month_spent:,.2f}")
         m4.metric("Expenses Count", len(df))
 
-        # --- Smart Insights Section ---
+        # --- Smart Insights ---
         st.markdown("---")
         st.subheader("💡 Smart Spending Insights")
 
+        total_all = df["amount"].sum()
         cat_group = df.groupby("category")["amount"].sum()
         top_cat = cat_group.idxmax()
         top_cat_amt = cat_group.max()
-        top_cat_pct = (top_cat_amt / df['amount'].sum()) * 100
-        avg_per_expense = df['amount'].mean()
-        max_single = df.loc[df['amount'].idxmax()]
+        top_cat_pct = (top_cat_amt / total_all) * 100
+        avg_per_expense = df["amount"].mean()
+        max_single = df.loc[df["amount"].idxmax()]
+
+        top_txt = f"Rs. {top_cat_amt:,.2f}"
+        avg_txt = f"Rs. {avg_per_expense:,.2f}"
+        max_txt = f"Rs. {max_single['amount']:,.2f}"
+        max_name = max_single["name"]
 
         in_col1, in_col2 = st.columns(2)
         with in_col1:
-            st.info(f"🏆 **Top Expense Category:** **{top_cat}** accounts for **{top_cat_pct:.1f}%** of your total spending (Rs. {top_cat_amt:,.2f}).")
+            st.info(
+                f"🏆 **Top Expense Category:** **{top_cat}** accounts for "
+                f"**{top_cat_pct:.1f}%** of your total spending ({top_txt})."
+            )
         with in_col2:
-            st.success(f"📊 **Averages:** Average per expense is **Rs. {avg_per_expense:,.2f}**. Highest single expense: **{max_single['name']} (Rs. {max_single['amount']:,.2f})**.")
+            st.success(
+                f"📊 **Averages:** Average per expense is **{avg_txt}**. "
+                f"Highest single expense: **{max_name} ({max_txt})**."
+            )
 
-        # --- Spending Patterns Section ---
+        # --- Spending Patterns ---
         st.markdown("---")
         st.subheader("📈 Spending Patterns")
 
@@ -422,7 +473,7 @@ with tab_dash:
             top5 = df.nlargest(5, "amount")[["date", "name", "category", "amount"]]
             st.dataframe(top5, hide_index=True, use_container_width=True)
 
-        # --- Budget Progress and Alert Section ---
+        # --- Monthly Budget Tracker ---
         if current_budget > 0:
             st.markdown("---")
             st.subheader("🎯 Monthly Budget Tracker")
@@ -431,17 +482,45 @@ with tab_dash:
 
             st.progress(progress_ratio)
 
+            spent_txt = f"Rs. {this_month_spent:,.2f}"
+            budget_txt = f"Rs. {current_budget:,.2f}"
             if this_month_spent > current_budget:
-                st.error(f"🚨 **Budget Exceeded!** You have spent **Rs. {this_month_spent:,.2f}** out of your **Rs. {current_budget:,.2f}** budget ({percent:.1f}% used).")
+                st.error(
+                    f"🚨 **Budget Exceeded!** You have spent **{spent_txt}** "
+                    f"out of your **{budget_txt}** budget ({percent:.1f}% used)."
+                )
             elif percent >= 80:
-                st.warning(f"⚠️ **Budget Alert!** You have used **{percent:.1f}%** of your monthly budget (Rs. {this_month_spent:,.2f} / Rs. {current_budget:,.2f}).")
+                st.warning(
+                    f"⚠️ **Budget Alert!** You have used **{percent:.1f}%** "
+                    f"of your monthly budget ({spent_txt} / {budget_txt})."
+                )
             else:
                 remaining = current_budget - this_month_spent
-                st.success(f"✅ **On Track!** Rs. {remaining:,.2f} remaining for this month ({percent:.1f}% used).")
+                st.success(
+                    f"✅ **On Track!** Rs. {remaining:,.2f} remaining "
+                    f"for this month ({percent:.1f}% used)."
+                )
+
+        # --- Category Budgets ---
+        cat_budgets = get_cat_budgets(user)
+        active_cb = {c: v for c, v in cat_budgets.items() if v > 0}
+        if active_cb:
+            st.markdown("---")
+            st.subheader("🗂️ Category Budgets (This Month)")
+            month_cat = this_month_df.groupby("category")["amount"].sum()
+            for cat, lim in active_cb.items():
+                spent = float(month_cat.get(cat, 0.0))
+                pct = spent / lim * 100
+                st.write(f"**{cat}**: Rs. {spent:,.0f} / Rs. {lim:,.0f} ({pct:.0f}%)")
+                st.progress(min(spent / lim, 1.0))
+                if spent > lim:
+                    st.error(f"{cat} limit exceeded by Rs. {spent - lim:,.0f}")
+                elif pct >= 80:
+                    st.warning(f"{cat}: {pct:.0f}% limit use ho chuki hai.")
 
         st.markdown("---")
 
-        # --- Visual Charts Section ---
+        # --- Visual Charts ---
         c_left, c_mid, c_right = st.columns([1.1, 1.1, 1.2])
 
         with c_left:
@@ -462,8 +541,12 @@ with tab_dash:
                     .mark_arc(innerRadius=45)
                     .encode(
                         theta=alt.Theta(field="amount", type="quantitative"),
-                        color=alt.Color(field="category", type="nominal", legend=alt.Legend(title="Category")),
-                        tooltip=["category", "amount"]
+                        color=alt.Color(
+                            field="category",
+                            type="nominal",
+                            legend=alt.Legend(title="Category"),
+                        ),
+                        tooltip=["category", "amount"],
                     )
                     .properties(height=260)
                 )
@@ -480,7 +563,9 @@ with tab_list:
         f_col1, f_col2, f_col3 = st.columns([1.5, 1.2, 1.5])
 
         with f_col1:
-            search_query = st.text_input("Search by name", placeholder="e.g. Coffee, Books...").strip().lower()
+            search_query = st.text_input(
+                "Search by name", placeholder="e.g. Coffee, Books..."
+            ).strip().lower()
 
         with f_col2:
             selected_cat = st.selectbox("Filter category", ["All"] + CATEGORIES)
@@ -493,14 +578,18 @@ with tab_list:
         filtered_df = df.copy()
 
         if search_query:
-            filtered_df = filtered_df[filtered_df["name"].str.lower().str.contains(search_query)]
+            filtered_df = filtered_df[
+                filtered_df["name"].str.lower().str.contains(search_query, regex=False)
+            ]
 
         if selected_cat != "All":
             filtered_df = filtered_df[filtered_df["category"] == selected_cat]
 
         if isinstance(date_range, (tuple, list)) and len(date_range) == 2:
             start_d, end_d = date_range
-            filtered_df = filtered_df[(filtered_df["date"] >= start_d) & (filtered_df["date"] <= end_d)]
+            filtered_df = filtered_df[
+                (filtered_df["date"] >= start_d) & (filtered_df["date"] <= end_d)
+            ]
 
         st.markdown("---")
 
@@ -529,7 +618,11 @@ with tab_list:
                 st.success("Changes saved!")
                 st.rerun()
 
-            st.write(f"**Filtered Total: Rs. {filtered_df['amount'].sum():,.2f}** (out of Rs. {df['amount'].sum():,.2f})")
+            filt_total = filtered_df["amount"].sum()
+            all_total = df["amount"].sum()
+            st.write(
+                f"**Filtered Total: Rs. {filt_total:,.2f}** (out of Rs. {all_total:,.2f})"
+            )
 
             export_df = filtered_df.drop(columns=["id"])
             buf = io.BytesIO()
@@ -541,4 +634,8 @@ with tab_list:
                 "filtered_expenses.xlsx",
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             )
-            e2.download_button("Download Filtered CSV", export_df.to_csv(index=False), "filtered_expenses.csv")
+            e2.download_button(
+                "Download Filtered CSV",
+                export_df.to_csv(index=False),
+                "filtered_expenses.csv",
+            )
