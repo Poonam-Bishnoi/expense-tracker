@@ -25,7 +25,10 @@ A Python expense tracker with a command-line version (`main.py`) and a multi-use
 - pandas
 
 ## Screenshots
-Add screenshots of the dashboard, the Add tab and the My records tab here.
+<img width="1364" height="629" alt="poonam2" src="https://github.com/user-attachments/assets/3cfeff99-9d92-4022-be3b-ff406ba0b91a" />
+<img width="1366" height="629" alt="poonam1" src="https://github.com/user-attachments/assets/eabeafd9-1a0e-403c-8837-bb4773eeb5f4" />
+<img width="1361" height="632" alt="poonam" src="https://github.com/user-attachments/assets/61b84cc8-5ff4-4fff-b1d1-16e466dd3fa3" />
+
 
 ## How to Run
 
