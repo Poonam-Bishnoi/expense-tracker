@@ -187,6 +187,13 @@ div.stButton > button[kind="primary"]:hover, div.stFormSubmitButton > button:hov
 div[data-baseweb="input"] {
     border-radius: 10px !important;
 }
+.insight-box {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 12px;
+    padding: 1rem 1.2rem;
+    margin-bottom: 1.2rem;
+}
 </style>
 """, unsafe_allow_html=True)
 
@@ -327,13 +334,51 @@ with tab_dash:
     else:
         dates = pd.to_datetime(df["date"])
         today = date.today()
+        
+        # Current month expenses
         this_month_df = df[(dates.dt.month == today.month) & (dates.dt.year == today.year)]
         this_month_spent = this_month_df['amount'].sum()
 
-        m1, m2, m3 = st.columns(3)
-        m1.metric("Total spent", f"Rs. {df['amount'].sum():,.2f}")
-        m2.metric("This month", f"Rs. {this_month_spent:,.2f}")
-        m3.metric("Number of expenses", len(df))
+        # Previous month calculation
+        first_day_current = date(today.year, today.month, 1)
+        last_day_prev = first_day_current - timedelta(days=1)
+        prev_month_df = df[(dates.dt.month == last_day_prev.month) & (dates.dt.year == last_day_prev.year)]
+        prev_month_spent = prev_month_df['amount'].sum()
+
+        # Difference delta
+        diff = this_month_spent - prev_month_spent
+        if prev_month_spent > 0:
+            delta_str = f"{diff:+,.2f} ({ (diff/prev_month_spent)*100:+.1f}% vs last mo)"
+        else:
+            delta_str = None
+
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Total Spent", f"Rs. {df['amount'].sum():,.2f}")
+        m2.metric(
+            "This Month",
+            f"Rs. {this_month_spent:,.2f}",
+            delta=delta_str,
+            delta_color="inverse"
+        )
+        m3.metric("Last Month", f"Rs. {prev_month_spent:,.2f}")
+        m4.metric("Expenses Count", len(df))
+
+        # --- Smart Insights Section ---
+        st.markdown("---")
+        st.subheader("💡 Smart Spending Insights")
+        
+        cat_group = df.groupby("category")["amount"].sum()
+        top_cat = cat_group.idxmax()
+        top_cat_amt = cat_group.max()
+        top_cat_pct = (top_cat_amt / df['amount'].sum()) * 100
+        avg_per_expense = df['amount'].mean()
+        max_single = df.loc[df['amount'].idxmax()]
+
+        in_col1, in_col2 = st.columns(2)
+        with in_col1:
+            st.info(f"🏆 **Top Expense Category:** **{top_cat}** accounts for **{top_cat_pct:.1f}%** of your total spending (Rs. {top_cat_amt:,.2f}).")
+        with in_col2:
+            st.success(f"📊 **Averages:** Average per expense is **Rs. {avg_per_expense:,.2f}**. Highest single expense: **{max_single['name']} (Rs. {max_single['amount']:,.2f})**.")
 
         # --- Budget Progress and Alert Section ---
         if current_budget > 0:
