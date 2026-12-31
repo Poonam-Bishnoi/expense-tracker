@@ -7,6 +7,7 @@ from contextlib import contextmanager
 import pandas as pd
 import streamlit as st
 import psycopg2
+import matplotlib.pyplot as plt
 
 CATEGORIES = ["Food", "Travel", "Shopping", "Bills", "Study", "Other"]
 
@@ -39,6 +40,11 @@ def init_db():
         cur.execute("""
             CREATE TABLE IF NOT EXISTS recovery (
                 username TEXT PRIMARY KEY, salt TEXT, code_hash TEXT
+            )
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS budgets (
+                username TEXT PRIMARY KEY, monthly_budget DOUBLE PRECISION
             )
         """)
 
@@ -128,6 +134,20 @@ def save_changes(user, edited):
                               amount = %s WHERE id = %s AND username = %s""",
                     (str(r["date"]), str(r["name"]), str(r["category"]), float(r["amount"]), int(r["id"]), user)
                 )
+
+def get_budget(user):
+    with db() as cur:
+        cur.execute("SELECT monthly_budget FROM budgets WHERE username = %s", (user,))
+        row = cur.fetchone()
+    return float(row[0]) if row and row[0] is not None else 0.0
+
+def set_budget(user, budget_val):
+    with db() as cur:
+        cur.execute(
+            """INSERT INTO budgets (username, monthly_budget) VALUES (%s, %s)
+               ON CONFLICT (username) DO UPDATE SET monthly_budget = EXCLUDED.monthly_budget""",
+            (user, float(budget_val))
+        )
 
 init_db()
 
@@ -261,6 +281,22 @@ if st.session_state.user is None:
 user = st.session_state.user
 
 st.sidebar.write(f"Logged in as **{user}**")
+
+# Monthly Budget Input in Sidebar
+current_budget = get_budget(user)
+with st.sidebar.expander("🎯 Monthly Budget Settings", expanded=(current_budget == 0.0)):
+    new_budget_val = st.number_input(
+        "Monthly Target (Rs.)",
+        min_value=0.0,
+        value=current_budget,
+        step=500.0,
+        help="Set 0 to disable budget tracking."
+    )
+    if st.button("Save Budget"):
+        set_budget(user, new_budget_val)
+        st.success("Budget updated!")
+        st.rerun()
+
 if st.sidebar.button("Logout"):
     st.session_state.user = None
     st.session_state.auth_page = "login"
@@ -291,21 +327,67 @@ with tab_dash:
     else:
         dates = pd.to_datetime(df["date"])
         today = date.today()
-        this_month = df[(dates.dt.month == today.month) & (dates.dt.year == today.year)]
+        this_month_df = df[(dates.dt.month == today.month) & (dates.dt.year == today.year)]
+        this_month_spent = this_month_df['amount'].sum()
 
         m1, m2, m3 = st.columns(3)
         m1.metric("Total spent", f"Rs. {df['amount'].sum():,.2f}")
-        m2.metric("This month", f"Rs. {this_month['amount'].sum():,.2f}")
+        m2.metric("This month", f"Rs. {this_month_spent:,.2f}")
         m3.metric("Number of expenses", len(df))
 
-        left, right = st.columns(2)
-        with left:
-            st.subheader("By category")
+        # --- Budget Progress and Alert Section ---
+        if current_budget > 0:
+            st.markdown("---")
+            st.subheader("🎯 Monthly Budget Tracker")
+            progress_ratio = min(this_month_spent / current_budget, 1.0)
+            percent = (this_month_spent / current_budget) * 100
+            
+            st.progress(progress_ratio)
+            
+            if this_month_spent > current_budget:
+                st.error(f"🚨 **Budget Exceeded!** You have spent **Rs. {this_month_spent:,.2f}** out of your **Rs. {current_budget:,.2f}** budget ({percent:.1f}% used).")
+            elif percent >= 80:
+                st.warning(f"⚠️ **Budget Alert!** You have used **{percent:.1f}%** of your monthly budget (Rs. {this_month_spent:,.2f} / Rs. {current_budget:,.2f}).")
+            else:
+                remaining = current_budget - this_month_spent
+                st.success(f"✅ **On Track!** Rs. {remaining:,.2f} remaining for this month ({percent:.1f}% used).")
+
+        st.markdown("---")
+
+        # --- Visual Charts Section ---
+        c_left, c_mid, c_right = st.columns([1.1, 1.1, 1.2])
+
+        with c_left:
+            st.subheader("By Category")
             st.bar_chart(df.groupby("category")["amount"].sum())
-        with right:
-            st.subheader("Monthly")
+
+        with c_mid:
+            st.subheader("Monthly Trend")
             monthly = df.assign(month=dates.dt.strftime("%Y-%m")).groupby("month")["amount"].sum()
             st.bar_chart(monthly)
+
+        with c_right:
+            st.subheader("Spending Share")
+            cat_sum = df.groupby("category")["amount"].sum()
+            if cat_sum.sum() > 0:
+                fig, ax = plt.subplots(figsize=(4, 4))
+                fig.patch.set_alpha(0.0)
+                ax.patch.set_alpha(0.0)
+                
+                wedges, texts, autotexts = ax.pie(
+                    cat_sum,
+                    labels=cat_sum.index,
+                    autopct='%1.1f%%',
+                    startangle=140,
+                    textprops=dict(color="#e5e7eb", fontsize=9)
+                )
+                for autotext in autotexts:
+                    autotext.set_color('#ffffff')
+                    autotext.set_weight('bold')
+                    
+                st.pyplot(fig, use_container_width=True)
+            else:
+                st.caption("No data for pie chart.")
 
 with tab_list:
     if df.empty:
