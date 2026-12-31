@@ -1,36 +1,54 @@
 # Expense Tracker
 
-A Python expense tracker with a command-line version (main.py) and a Streamlit web app (app.py).
+A Python expense tracker with a command-line version (`main.py`) and a multi-user Streamlit web app (`app.py`) backed by a Supabase PostgreSQL database.
 
-Live demo: https://expense-tracker-epy7kriakamarfpm5rn9u5.streamlit.app/
+**Live demo:** https://expense-tracker-epy7kriakamarfpm5rn9u5.streamlit.app/
 
 ## Features
-- Sign up and login, so every user sees only their own expenses
+- Sign up and login, so every user sees only their own data
 - Password recovery using a recovery code shown at sign up
 - Passwords are stored as salted hashes, not plain text
 - Add expenses with name, category, amount and date
-- The add form clears automatically after saving
 - Edit or delete expenses in an editable table
+- Search and filter your records
+- Income tracking with a monthly savings and savings-rate summary
+- Monthly and category-wise budgets
 - Dashboard with total spent, this month's spending, and charts by category and by month
+- Income vs expenses monthly chart
 - Export your expenses as Excel (.xlsx) or CSV
 
-## How to run
+## Tech Stack
+- Python
+- Streamlit
+- PostgreSQL (Supabase)
+- psycopg2
+- pandas
 
-Web app:
-1. Install the requirements: `pip install -r requirements.txt`
-2. Create a `.streamlit/secrets.toml` file with your own database connection string: `DB_URL = "your-postgres-connection-string"`
-3. Start the app: `streamlit run app.py`
+## Screenshots
+Add screenshots of the dashboard, the Add tab and the My records tab here.
 
-Command-line version: `python main.py`
+## How to Run
 
-## Tech
-Python, Streamlit, Supabase (PostgreSQL), psycopg2, pandas, openpyxl
+### Command-line version
+```bash
+python main.py
+```
 
-## Data storage
-User accounts and expenses are stored permanently in a Supabase (PostgreSQL) database, so data stays safe across app restarts and redeploys. The database connection string is kept in Streamlit secrets and is not part of this repository.
+### Web app (local)
+1. Install the dependencies:
+```bash
+pip install -r requirements.txt
+```
+2. Create a file `.streamlit/secrets.toml` and add your database connection string:
+```toml
+DB_URL = "your-postgresql-connection-string"
+```
+3. Start the app:
+```bash
+streamlit run app.py
+```
 
-## Next steps
-- Email-based password reset
-- Monthly budget alerts
-- Search and filter expenses
-- Category pie chart
+Do not commit `secrets.toml` to GitHub. On Streamlit Community Cloud, add `DB_URL` under App settings, Secrets.
+
+## Author
+Poonam Bishnoi
