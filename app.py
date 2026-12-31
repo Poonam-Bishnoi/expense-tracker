@@ -1,6 +1,5 @@
 import hashlib
 import io
-import secrets
 import os
 from datetime import date
 from contextlib import contextmanager
@@ -48,12 +47,14 @@ def hash_pwd(pwd, salt):
         "sha256", pwd.encode(), bytes.fromhex(salt), 100000
     ).hex()
 
-def signup(username, pwd):
+def signup(username, pwd, sec_ans):
     u = username.strip().lower()
+    ans = sec_ans.strip().lower()
     if len(u) < 3 or len(pwd) < 6:
-        return False, "Username min 3 characters, password min 6 characters.", None
+        return False, "Username min 3 characters, password min 6 characters."
+    if not ans:
+        return False, "Please enter an answer for the security question."
     salt = os.urandom(16).hex()
-    code = secrets.token_hex(4).upper()
     rsalt = os.urandom(16).hex()
     try:
         with db() as cur:
@@ -62,22 +63,23 @@ def signup(username, pwd):
                 (u, salt, hash_pwd(pwd, salt))
             )
             cur.execute(
-                "INSERT INTO recovery VALUES (%s, %s, %s)",
-                (u, rsalt, hash_pwd(code, rsalt))
+                "INSERT INTO recovery VALUES (%s, %s, %s) ON CONFLICT (username) DO UPDATE SET salt = EXCLUDED.salt, code_hash = EXCLUDED.code_hash",
+                (u, rsalt, hash_pwd(ans, rsalt))
             )
-        return True, "Account created successfully! Please sign in.", code
+        return True, "Account created successfully! Please sign in."
     except psycopg2.IntegrityError:
-        return False, "This username is already taken.", None
+        return False, "This username is already taken."
 
-def reset_password(username, code, new_pwd):
+def reset_password(username, sec_ans, new_pwd):
     u = username.strip().lower()
+    ans = sec_ans.strip().lower()
     if len(new_pwd) < 6:
         return False, "New password must be at least 6 characters."
     with db() as cur:
         cur.execute("SELECT salt, code_hash FROM recovery WHERE username = %s", (u,))
         row = cur.fetchone()
-        if not row or hash_pwd(code.strip().upper(), row[0]) != row[1]:
-            return False, "Wrong username or recovery code."
+        if not row or hash_pwd(ans, row[0]) != row[1]:
+            return False, "Wrong username or security answer."
         salt = os.urandom(16).hex()
         cur.execute(
             "UPDATE users SET salt = %s, pwd_hash = %s WHERE username = %s",
@@ -129,57 +131,39 @@ def save_changes(user, edited):
 
 init_db()
 
-# --- Custom Styling (Perplexity-inspired Modern Look) ---
+# --- Custom Styling (Dark & Light Mode Friendly) ---
 st.markdown("""
 <style>
-/* Centered Auth Box Styling */
-.auth-wrapper {
-    max-width: 440px;
-    margin: 3rem auto 1rem auto;
-    padding: 2.5rem 2.2rem;
-    background: #ffffff;
-    border-radius: 18px;
-    border: 1px solid #e5e7eb;
-    box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.05), 0 8px 10px -6px rgba(0, 0, 0, 0.01);
-}
 .auth-title {
     font-size: 1.85rem;
     font-weight: 700;
     text-align: center;
-    color: #111827;
+    color: #f3f4f6 !important;
     margin-bottom: 0.35rem;
     letter-spacing: -0.02em;
 }
 .auth-sub {
-    font-size: 0.92rem;
+    font-size: 0.95rem;
     text-align: center;
-    color: #6b7280;
+    color: #9ca3af !important;
     margin-bottom: 1.8rem;
 }
-.auth-toggle {
-    text-align: center;
-    margin-top: 1.2rem;
-    font-size: 0.9rem;
-    color: #4b5563;
-}
-/* Modern Primary Buttons */
 div.stButton > button {
     border-radius: 10px !important;
     font-weight: 500 !important;
     transition: all 0.2s ease !important;
 }
 div.stButton > button[kind="primary"], div.stFormSubmitButton > button {
-    background-color: #111827 !important;
+    background-color: #2563eb !important;
     color: #ffffff !important;
     border: none !important;
     width: 100% !important;
     height: 2.75rem !important;
 }
 div.stButton > button[kind="primary"]:hover, div.stFormSubmitButton > button:hover {
-    background-color: #1f2937 !important;
+    background-color: #1d4ed8 !important;
     color: #ffffff !important;
 }
-/* Clean Text Inputs */
 div[data-baseweb="input"] {
     border-radius: 10px !important;
 }
@@ -234,12 +218,13 @@ if st.session_state.user is None:
             with st.form("signup_form", clear_on_submit=False):
                 su = st.text_input("Choose username", placeholder="e.g. poonam")
                 sp = st.text_input("Choose password", type="password", placeholder="At least 6 characters")
+                st.write("**Security Question (for password reset):**")
+                sa = st.text_input("What is your favorite food or city?", placeholder="e.g. Pizza or Jaipur")
                 submitted = st.form_submit_button("Sign up")
                 if submitted:
-                    ok, msg, code = signup(su, sp)
+                    ok, msg = signup(su, sp, sa)
                     if ok:
                         st.success(msg)
-                        st.warning(f"Save your recovery code safely: **{code}** (It will not be shown again!)")
                     else:
                         st.error(msg)
 
@@ -247,20 +232,20 @@ if st.session_state.user is None:
                 st.session_state.auth_page = "login"
                 st.rerun()
 
-        # 3. FORGOT PASSWORD
+        # 3. FORGOT PASSWORD (Using Security Answer)
         elif st.session_state.auth_page == "reset":
             st.markdown("""
                 <div class="auth-title">Reset password</div>
-                <div class="auth-sub">Enter your username and the recovery code you saved</div>
+                <div class="auth-sub">Enter your username and your secret security answer</div>
             """, unsafe_allow_html=True)
 
             with st.form("reset_form", clear_on_submit=False):
                 ru = st.text_input("Username", placeholder="Your username")
-                rc = st.text_input("Recovery code", placeholder="8-character code")
+                ra = st.text_input("What is your favorite food or city?", placeholder="Enter your secret answer")
                 np = st.text_input("New password", type="password", placeholder="At least 6 characters")
                 submitted = st.form_submit_button("Update password")
                 if submitted:
-                    ok, msg = reset_password(ru, rc, np)
+                    ok, msg = reset_password(ru, ra, np)
                     if ok:
                         st.success(msg)
                     else:
