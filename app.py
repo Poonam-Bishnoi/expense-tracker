@@ -465,7 +465,7 @@ with tab_dash:
                 f"🚨 Is mahine aapne income se Rs. {abs(savings):,.2f} zyada kharch kiya hai."
             )
         elif rate >= 20:
-            st.success(f"🎉 Bahut badhiya! Aap income ka {rate:.1f}% bacha rahi ho.")
+            st.success(f"🎉 Bahut badhiya! Aap income ka {rate:.1f}% bacha rahe ho.")
         else:
             st.warning(
                 f"⚠️ Savings rate {rate:.1f}% hai. Kam se kam 20% ka target rakhna achha hota hai."
