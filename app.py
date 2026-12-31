@@ -1,7 +1,7 @@
 import hashlib
 import io
 import os
-from datetime import date
+from datetime import date, timedelta
 from contextlib import contextmanager
 
 import pandas as pd
@@ -388,38 +388,72 @@ with tab_list:
     if df.empty:
         st.info("No expenses yet.")
     else:
-        editable = df.copy()
-        editable["delete"] = False
-        edited = st.data_editor(
-            editable,
-            column_config={
-                "id": None,
-                "date": st.column_config.DateColumn("Date"),
-                "name": st.column_config.TextColumn("Name"),
-                "category": st.column_config.SelectboxColumn("Category", options=CATEGORIES),
-                "amount": st.column_config.NumberColumn("Amount (Rs.)", min_value=0.0),
-                "delete": st.column_config.CheckboxColumn("Delete"),
-            },
-            disabled=["id"],
-            hide_index=True,
-            use_container_width=True,
-            key="editor",
-        )
-        if st.button("Save changes"):
-            save_changes(user, edited)
-            st.success("Changes saved!")
-            st.rerun()
+        st.subheader("🔍 Search & Filter")
+        
+        # Filter controls
+        f_col1, f_col2, f_col3 = st.columns([1.5, 1.2, 1.5])
+        
+        with f_col1:
+            search_query = st.text_input("Search by name", placeholder="e.g. Coffee, Books...").strip().lower()
+            
+        with f_col2:
+            selected_cat = st.selectbox("Filter category", ["All"] + CATEGORIES)
+            
+        with f_col3:
+            min_d = df["date"].min()
+            max_d = df["date"].max()
+            date_range = st.date_input("Filter date range", value=(min_d, max_d))
 
-        st.write(f"**Total: Rs. {df['amount'].sum():,.2f}**")
+        # Apply filters
+        filtered_df = df.copy()
+        
+        if search_query:
+            filtered_df = filtered_df[filtered_df["name"].str.lower().str.contains(search_query)]
+            
+        if selected_cat != "All":
+            filtered_df = filtered_df[filtered_df["category"] == selected_cat]
+            
+        if isinstance(date_range, (tuple, list)) and len(date_range) == 2:
+            start_d, end_d = date_range
+            filtered_df = filtered_df[(filtered_df["date"] >= start_d) & (filtered_df["date"] <= end_d)]
 
-        export_df = df.drop(columns=["id"])
-        buf = io.BytesIO()
-        export_df.to_excel(buf, index=False, engine="openpyxl")
-        e1, e2 = st.columns(2)
-        e1.download_button(
-            "Download Excel",
-            buf.getvalue(),
-            "expenses.xlsx",
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        )
-        e2.download_button("Download CSV", export_df.to_csv(index=False), "expenses.csv")
+        st.markdown("---")
+
+        if filtered_df.empty:
+            st.warning("No expenses match the selected filters.")
+        else:
+            editable = filtered_df.copy()
+            editable["delete"] = False
+            edited = st.data_editor(
+                editable,
+                column_config={
+                    "id": None,
+                    "date": st.column_config.DateColumn("Date"),
+                    "name": st.column_config.TextColumn("Name"),
+                    "category": st.column_config.SelectboxColumn("Category", options=CATEGORIES),
+                    "amount": st.column_config.NumberColumn("Amount (Rs.)", min_value=0.0),
+                    "delete": st.column_config.CheckboxColumn("Delete"),
+                },
+                disabled=["id"],
+                hide_index=True,
+                use_container_width=True,
+                key="editor",
+            )
+            if st.button("Save changes"):
+                save_changes(user, edited)
+                st.success("Changes saved!")
+                st.rerun()
+
+            st.write(f"**Filtered Total: Rs. {filtered_df['amount'].sum():,.2f}** (out of Rs. {df['amount'].sum():,.2f})")
+
+            export_df = filtered_df.drop(columns=["id"])
+            buf = io.BytesIO()
+            export_df.to_excel(buf, index=False, engine="openpyxl")
+            e1, e2 = st.columns(2)
+            e1.download_button(
+                "Download Filtered Excel",
+                buf.getvalue(),
+                "filtered_expenses.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+            e2.download_button("Download Filtered CSV", export_df.to_csv(index=False), "filtered_expenses.csv")
