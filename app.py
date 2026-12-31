@@ -180,21 +180,20 @@ def set_cat_budget(user, category, val):
 
 init_db()
 
-# --- Custom Styling (Dark & Light Mode Friendly) ---
+# --- Custom Styling (works in both Light and Dark theme) ---
 st.markdown("""
 <style>
 .auth-title {
     font-size: 1.85rem;
     font-weight: 700;
     text-align: center;
-    color: #f3f4f6 !important;
     margin-bottom: 0.35rem;
     letter-spacing: -0.02em;
 }
 .auth-sub {
     font-size: 0.95rem;
     text-align: center;
-    color: #9ca3af !important;
+    opacity: 0.7;
     margin-bottom: 1.8rem;
 }
 div.stButton > button {
@@ -202,14 +201,14 @@ div.stButton > button {
     font-weight: 500 !important;
     transition: all 0.2s ease !important;
 }
-div.stButton > button[kind="primary"], div.stFormSubmitButton > button {
+div.stFormSubmitButton > button {
     background-color: #2563eb !important;
     color: #ffffff !important;
     border: none !important;
     width: 100% !important;
     height: 2.75rem !important;
 }
-div.stButton > button[kind="primary"]:hover, div.stFormSubmitButton > button:hover {
+div.stFormSubmitButton > button:hover {
     background-color: #1d4ed8 !important;
     color: #ffffff !important;
 }
@@ -310,6 +309,7 @@ if st.session_state.user is None:
 user = st.session_state.user
 
 st.sidebar.write(f"Logged in as **{user}**")
+st.sidebar.caption("🎨 Theme: top-right ⋮ menu → Settings")
 
 # Monthly Budget
 current_budget = get_budget(user)
