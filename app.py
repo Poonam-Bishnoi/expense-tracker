@@ -378,4 +378,167 @@ with tab_dash:
         with in_col1:
             st.info(f"🏆 **Top Expense Category:** **{top_cat}** accounts for **{top_cat_pct:.1f}%** of your total spending (Rs. {top_cat_amt:,.2f}).")
         with in_col2:
-            st.success(f"📊 **Averages:** Average per expense is **Rs. {avg_per_expense:,.2f}**. Highest single expense:
+            st.success(f"📊 **Averages:** Average per expense is **Rs. {avg_per_expense:,.2f}**. Highest single expense: **{max_single['name']} (Rs. {max_single['amount']:,.2f})**.")
+
+        # --- Spending Patterns Section ---
+        st.markdown("---")
+        st.subheader("📈 Spending Patterns")
+
+        d_all = pd.to_datetime(df["date"])
+        all_days = pd.date_range(d_all.min(), d_all.max())
+        span_days = max(len(all_days), 1)
+        daily_avg = df["amount"].sum() / span_days
+
+        is_weekend = d_all.dt.dayofweek >= 5
+        n_we = int((all_days.dayofweek >= 5).sum())
+        n_wd = len(all_days) - n_we
+        we_avg = df.loc[is_weekend, "amount"].sum() / n_we if n_we else 0.0
+        wd_avg = df.loc[~is_weekend, "amount"].sum() / n_wd if n_wd else 0.0
+
+        p1, p2, p3 = st.columns(3)
+        p1.metric("Daily average", f"Rs. {daily_avg:,.2f}")
+        p2.metric("Weekday avg / day", f"Rs. {wd_avg:,.2f}")
+        p3.metric("Weekend avg / day", f"Rs. {we_avg:,.2f}")
+
+        if wd_avg > 0 and we_avg > 0:
+            change = ((we_avg - wd_avg) / wd_avg) * 100
+            if change > 0:
+                st.info(f"🗓️ Weekend par weekdays se **{change:.0f}% zyada** kharcha hota hai.")
+            else:
+                st.info(f"🗓️ Weekend par weekdays se **{abs(change):.0f}% kam** kharcha hota hai.")
+
+        t_left, t_right = st.columns([1.4, 1])
+        with t_left:
+            st.markdown("**Last 30 days trend**")
+            last30 = pd.date_range(today - timedelta(days=29), today)
+            daily = (
+                df.assign(d=d_all)
+                .groupby("d")["amount"].sum()
+                .reindex(last30, fill_value=0)
+            )
+            st.line_chart(daily)
+        with t_right:
+            st.markdown("**Top 5 biggest expenses**")
+            top5 = df.nlargest(5, "amount")[["date", "name", "category", "amount"]]
+            st.dataframe(top5, hide_index=True, use_container_width=True)
+
+        # --- Budget Progress and Alert Section ---
+        if current_budget > 0:
+            st.markdown("---")
+            st.subheader("🎯 Monthly Budget Tracker")
+            progress_ratio = min(this_month_spent / current_budget, 1.0)
+            percent = (this_month_spent / current_budget) * 100
+
+            st.progress(progress_ratio)
+
+            if this_month_spent > current_budget:
+                st.error(f"🚨 **Budget Exceeded!** You have spent **Rs. {this_month_spent:,.2f}** out of your **Rs. {current_budget:,.2f}** budget ({percent:.1f}% used).")
+            elif percent >= 80:
+                st.warning(f"⚠️ **Budget Alert!** You have used **{percent:.1f}%** of your monthly budget (Rs. {this_month_spent:,.2f} / Rs. {current_budget:,.2f}).")
+            else:
+                remaining = current_budget - this_month_spent
+                st.success(f"✅ **On Track!** Rs. {remaining:,.2f} remaining for this month ({percent:.1f}% used).")
+
+        st.markdown("---")
+
+        # --- Visual Charts Section ---
+        c_left, c_mid, c_right = st.columns([1.1, 1.1, 1.2])
+
+        with c_left:
+            st.subheader("By Category")
+            st.bar_chart(df.groupby("category")["amount"].sum())
+
+        with c_mid:
+            st.subheader("Monthly Trend")
+            monthly = df.assign(month=dates.dt.strftime("%Y-%m")).groupby("month")["amount"].sum()
+            st.bar_chart(monthly)
+
+        with c_right:
+            st.subheader("Spending Share")
+            cat_sum = df.groupby("category")["amount"].sum().reset_index()
+            if cat_sum["amount"].sum() > 0:
+                pie_chart = (
+                    alt.Chart(cat_sum)
+                    .mark_arc(innerRadius=45)
+                    .encode(
+                        theta=alt.Theta(field="amount", type="quantitative"),
+                        color=alt.Color(field="category", type="nominal", legend=alt.Legend(title="Category")),
+                        tooltip=["category", "amount"]
+                    )
+                    .properties(height=260)
+                )
+                st.altair_chart(pie_chart, use_container_width=True)
+            else:
+                st.caption("No data for pie chart.")
+
+with tab_list:
+    if df.empty:
+        st.info("No expenses yet.")
+    else:
+        st.subheader("🔍 Search & Filter")
+
+        f_col1, f_col2, f_col3 = st.columns([1.5, 1.2, 1.5])
+
+        with f_col1:
+            search_query = st.text_input("Search by name", placeholder="e.g. Coffee, Books...").strip().lower()
+
+        with f_col2:
+            selected_cat = st.selectbox("Filter category", ["All"] + CATEGORIES)
+
+        with f_col3:
+            min_d = df["date"].min()
+            max_d = df["date"].max()
+            date_range = st.date_input("Filter date range", value=(min_d, max_d))
+
+        filtered_df = df.copy()
+
+        if search_query:
+            filtered_df = filtered_df[filtered_df["name"].str.lower().str.contains(search_query)]
+
+        if selected_cat != "All":
+            filtered_df = filtered_df[filtered_df["category"] == selected_cat]
+
+        if isinstance(date_range, (tuple, list)) and len(date_range) == 2:
+            start_d, end_d = date_range
+            filtered_df = filtered_df[(filtered_df["date"] >= start_d) & (filtered_df["date"] <= end_d)]
+
+        st.markdown("---")
+
+        if filtered_df.empty:
+            st.warning("No expenses match the selected filters.")
+        else:
+            editable = filtered_df.copy()
+            editable["delete"] = False
+            edited = st.data_editor(
+                editable,
+                column_config={
+                    "id": None,
+                    "date": st.column_config.DateColumn("Date"),
+                    "name": st.column_config.TextColumn("Name"),
+                    "category": st.column_config.SelectboxColumn("Category", options=CATEGORIES),
+                    "amount": st.column_config.NumberColumn("Amount (Rs.)", min_value=0.0),
+                    "delete": st.column_config.CheckboxColumn("Delete"),
+                },
+                disabled=["id"],
+                hide_index=True,
+                use_container_width=True,
+                key="editor",
+            )
+            if st.button("Save changes"):
+                save_changes(user, edited)
+                st.success("Changes saved!")
+                st.rerun()
+
+            st.write(f"**Filtered Total: Rs. {filtered_df['amount'].sum():,.2f}** (out of Rs. {df['amount'].sum():,.2f})")
+
+            export_df = filtered_df.drop(columns=["id"])
+            buf = io.BytesIO()
+            export_df.to_excel(buf, index=False, engine="openpyxl")
+            e1, e2 = st.columns(2)
+            e1.download_button(
+                "Download Filtered Excel",
+                buf.getvalue(),
+                "filtered_expenses.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+            e2.download_button("Download Filtered CSV", export_df.to_csv(index=False), "filtered_expenses.csv")
