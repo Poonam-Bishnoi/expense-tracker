@@ -10,6 +10,7 @@ import psycopg2
 import altair as alt
 
 CATEGORIES = ["Food", "Travel", "Shopping", "Bills", "Study", "Other"]
+INCOME_SOURCES = ["Salary", "Pocket money", "Freelance", "Gift", "Other"]
 
 st.set_page_config(page_title="Expense Tracker", page_icon="💰", layout="wide")
 
@@ -51,6 +52,12 @@ def init_db():
             CREATE TABLE IF NOT EXISTS category_budgets (
                 username TEXT, category TEXT, budget DOUBLE PRECISION,
                 PRIMARY KEY (username, category)
+            )
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS incomes (
+                id SERIAL PRIMARY KEY, username TEXT, source TEXT,
+                amount DOUBLE PRECISION, inc_date TEXT
             )
         """)
 
@@ -142,6 +149,42 @@ def save_changes(user, edited):
                               amount = %s WHERE id = %s AND username = %s""",
                     (str(r["date"]), str(r["name"]), str(r["category"]),
                      float(r["amount"]), int(r["id"]), user)
+                )
+
+def add_income(user, source, amount, d):
+    with db() as cur:
+        cur.execute(
+            """INSERT INTO incomes (username, source, amount, inc_date)
+               VALUES (%s, %s, %s, %s)""",
+            (user, source, float(amount), d.isoformat())
+        )
+
+def load_income(user):
+    with db() as cur:
+        cur.execute(
+            """SELECT id, inc_date, source, amount FROM incomes
+               WHERE username = %s ORDER BY inc_date DESC, id DESC""",
+            (user,)
+        )
+        rows = cur.fetchall()
+    idf = pd.DataFrame(rows, columns=["id", "date", "source", "amount"])
+    idf["date"] = pd.to_datetime(idf["date"]).dt.date
+    return idf
+
+def save_income_changes(user, edited):
+    with db() as cur:
+        for _, r in edited.iterrows():
+            if r["delete"]:
+                cur.execute(
+                    "DELETE FROM incomes WHERE id = %s AND username = %s",
+                    (int(r["id"]), user)
+                )
+            else:
+                cur.execute(
+                    """UPDATE incomes SET inc_date = %s, source = %s, amount = %s
+                       WHERE id = %s AND username = %s""",
+                    (str(r["date"]), str(r["source"]), float(r["amount"]),
+                     int(r["id"]), user)
                 )
 
 def get_budget(user):
@@ -349,30 +392,104 @@ if st.sidebar.button("Logout"):
     st.rerun()
 
 st.title("💰 Expense Tracker")
-tab_dash, tab_add, tab_list = st.tabs(["📊 Dashboard", "➕ Add expense", "📋 My expenses"])
+tab_dash, tab_add, tab_list = st.tabs(["📊 Dashboard", "➕ Add", "📋 My records"])
 
 with tab_add:
-    with st.form("add_form", clear_on_submit=True):
-        name = st.text_input("Expense name")
-        c1, c2, c3 = st.columns(3)
-        category = c1.selectbox("Category", CATEGORIES)
-        amount = c2.number_input("Amount (Rs.)", min_value=0.0, step=10.0)
-        d = c3.date_input("Date", value=date.today())
-        if st.form_submit_button("Add expense"):
-            if not name.strip() or amount <= 0:
-                st.error("Please enter a name and an amount greater than 0.")
-            else:
-                add_expense(user, name.strip(), category, amount, d)
-                st.success("Expense added!")
+    add_type = st.radio(
+        "What do you want to add?", ["Expense", "Income"], horizontal=True
+    )
+
+    if add_type == "Expense":
+        with st.form("add_form", clear_on_submit=True):
+            name = st.text_input("Expense name")
+            c1, c2, c3 = st.columns(3)
+            category = c1.selectbox("Category", CATEGORIES)
+            amount = c2.number_input("Amount (Rs.)", min_value=0.0, step=10.0)
+            d = c3.date_input("Date", value=date.today())
+            if st.form_submit_button("Add expense"):
+                if not name.strip() or amount <= 0:
+                    st.error("Please enter a name and an amount greater than 0.")
+                else:
+                    add_expense(user, name.strip(), category, amount, d)
+                    st.success("Expense added!")
+    else:
+        with st.form("income_form", clear_on_submit=True):
+            i1, i2, i3 = st.columns(3)
+            inc_source = i1.selectbox("Source", INCOME_SOURCES)
+            inc_amount = i2.number_input("Amount (Rs.)", min_value=0.0, step=100.0)
+            inc_d = i3.date_input("Date", value=date.today())
+            if st.form_submit_button("Add income"):
+                if inc_amount <= 0:
+                    st.error("Please enter an amount greater than 0.")
+                else:
+                    add_income(user, inc_source, inc_amount, inc_d)
+                    st.success("Income added!")
 
 df = load_expenses(user)
+inc_df = load_income(user)
 
 with tab_dash:
+    today = date.today()
+
+    # --- Income & Savings Section ---
+    st.subheader("💵 Income & Savings (This Month)")
+    if inc_df.empty:
+        st.info("Income add karo (➕ Add tab → Income) to savings yahan dikhegi.")
+    else:
+        inc_dates = pd.to_datetime(inc_df["date"])
+        month_inc = inc_df[
+            (inc_dates.dt.month == today.month) & (inc_dates.dt.year == today.year)
+        ]["amount"].sum()
+
+        if df.empty:
+            month_exp = 0.0
+        else:
+            exp_dates = pd.to_datetime(df["date"])
+            month_exp = df[
+                (exp_dates.dt.month == today.month) & (exp_dates.dt.year == today.year)
+            ]["amount"].sum()
+
+        savings = month_inc - month_exp
+        rate = (savings / month_inc * 100) if month_inc > 0 else 0.0
+
+        s1, s2, s3, s4 = st.columns(4)
+        s1.metric("Income", f"Rs. {month_inc:,.2f}")
+        s2.metric("Expenses", f"Rs. {month_exp:,.2f}")
+        s3.metric("Savings", f"Rs. {savings:,.2f}")
+        s4.metric("Savings rate", f"{rate:.1f}%")
+
+        if month_inc <= 0:
+            st.info("Is mahine ki koi income add nahi hui hai.")
+        elif savings < 0:
+            st.error(
+                f"🚨 Is mahine aapne income se Rs. {abs(savings):,.2f} zyada kharch kiya hai."
+            )
+        elif rate >= 20:
+            st.success(f"🎉 Bahut badhiya! Aap income ka {rate:.1f}% bacha rahi ho.")
+        else:
+            st.warning(
+                f"⚠️ Savings rate {rate:.1f}% hai. Kam se kam 20% ka target rakhna achha hota hai."
+            )
+
+        inc_month = inc_df.assign(month=inc_dates.dt.strftime("%Y-%m"))
+        inc_monthly = inc_month.groupby("month")["amount"].sum()
+        if df.empty:
+            exp_monthly = pd.Series(dtype=float)
+        else:
+            exp_monthly = (
+                df.assign(month=pd.to_datetime(df["date"]).dt.strftime("%Y-%m"))
+                .groupby("month")["amount"].sum()
+            )
+        comp = pd.DataFrame({"Income": inc_monthly, "Expenses": exp_monthly}).fillna(0)
+        st.markdown("**Income vs Expenses (monthly)**")
+        st.bar_chart(comp)
+
+    st.markdown("---")
+
     if df.empty:
         st.info("No expenses yet. Add your first expense in the next tab.")
     else:
         dates = pd.to_datetime(df["date"])
-        today = date.today()
 
         this_month_df = df[(dates.dt.month == today.month) & (dates.dt.year == today.year)]
         this_month_spent = this_month_df["amount"].sum()
@@ -639,3 +756,31 @@ with tab_list:
                 export_df.to_csv(index=False),
                 "filtered_expenses.csv",
             )
+
+    # --- Income records ---
+    st.markdown("---")
+    with st.expander("💵 Income records"):
+        if inc_df.empty:
+            st.caption("No income added yet.")
+        else:
+            inc_edit = inc_df.copy()
+            inc_edit["delete"] = False
+            inc_edited = st.data_editor(
+                inc_edit,
+                column_config={
+                    "id": None,
+                    "date": st.column_config.DateColumn("Date"),
+                    "source": st.column_config.SelectboxColumn("Source", options=INCOME_SOURCES),
+                    "amount": st.column_config.NumberColumn("Amount (Rs.)", min_value=0.0),
+                    "delete": st.column_config.CheckboxColumn("Delete"),
+                },
+                disabled=["id"],
+                hide_index=True,
+                use_container_width=True,
+                key="income_editor",
+            )
+            if st.button("Save income changes"):
+                save_income_changes(user, inc_edited)
+                st.success("Income changes saved!")
+                st.rerun()
+            st.write(f"**Total income: Rs. {inc_df['amount'].sum():,.2f}**")
