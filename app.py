@@ -7,7 +7,7 @@ from contextlib import contextmanager
 import pandas as pd
 import streamlit as st
 import psycopg2
-import matplotlib.pyplot as plt
+import altair as alt
 
 CATEGORIES = ["Food", "Travel", "Shopping", "Bills", "Study", "Other"]
 
@@ -368,24 +368,19 @@ with tab_dash:
 
         with c_right:
             st.subheader("Spending Share")
-            cat_sum = df.groupby("category")["amount"].sum()
-            if cat_sum.sum() > 0:
-                fig, ax = plt.subplots(figsize=(4, 4))
-                fig.patch.set_alpha(0.0)
-                ax.patch.set_alpha(0.0)
-                
-                wedges, texts, autotexts = ax.pie(
-                    cat_sum,
-                    labels=cat_sum.index,
-                    autopct='%1.1f%%',
-                    startangle=140,
-                    textprops=dict(color="#e5e7eb", fontsize=9)
+            cat_sum = df.groupby("category")["amount"].sum().reset_index()
+            if cat_sum["amount"].sum() > 0:
+                pie_chart = (
+                    alt.Chart(cat_sum)
+                    .mark_arc(innerRadius=45)
+                    .encode(
+                        theta=alt.Theta(field="amount", type="quantitative"),
+                        color=alt.Color(field="category", type="nominal", legend=alt.Legend(title="Category")),
+                        tooltip=["category", "amount"]
+                    )
+                    .properties(height=260)
                 )
-                for autotext in autotexts:
-                    autotext.set_color('#ffffff')
-                    autotext.set_weight('bold')
-                    
-                st.pyplot(fig, use_container_width=True)
+                st.altair_chart(pie_chart, use_container_width=True)
             else:
                 st.caption("No data for pie chart.")
 
